@@ -16,13 +16,13 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build
         shell: powershell
-        run: .\Build.ps1
+        run: .\scripts\Build.ps1
       - name: Test
         shell: powershell
-        run: .\Test.ps1
+        run: .\scripts\Test.ps1
       - name: Package
         shell: powershell
-        run: .\Package.ps1
+        run: .\scripts\Package.ps1
       - name: Test installer
         shell: powershell
         # Elevated runners cannot activate per-user Shell COM registrations.

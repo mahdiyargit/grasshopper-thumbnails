@@ -1,9 +1,21 @@
 # Tests and diagnostics
 
-`Build.ps1` and `Test.ps1` require Windows x64 and .NET Framework 4.8. The suite
+Run `.\scripts\Build.ps1` and `.\scripts\Test.ps1` from the repository root on Windows x64 with .NET Framework 4.8. Build output goes to `artifacts/bin`. No Rhino SDK or NuGet packages are required.
+
+Package with [Inno Setup 6.7 or newer](https://jrsoftware.org/isdl.php). For a portable compiler, run `.\scripts\Package.ps1 -InstallerCompiler 'C:\path\to\ISCC.exe'`.
+
+## Coverage
+
+The suite
 covers image decoding, joined preview layouts, very thin images, light/dark and high-contrast colors, stacked GHZ thumbnails, malformed data, limits, cancellation, native thumbnails (including DPI-independent sizing),
 COM streams, file staging, registry rollback, association preservation, paths,
 GH/GHX/GHZ badge selection, and GHZ fallback icon ownership across installation scopes. Registry tests use isolated temporary keys.
+
+## File limits
+
+The reader accepts PNG canvases and JPEG viewports up to 16 MiB each, 8192 pixels per dimension and 16 million pixels per image. Archive reads have a 256 MiB limit and a cooperative 15-second timeout. Blocking system calls can take longer. XML processing disables DTDs and external resolution.
+
+For GHZ files, the reader looks only for `canvas.png` and `viewport.jpg` at the archive root. A missing or damaged image falls back to the other saved image. ZIP metadata reads are limited to 4 MiB and 4096 entries.
 
 ## Integration checks
 
@@ -45,6 +57,7 @@ Run from `artifacts/bin` or an installed version directory:
 
 ```powershell
 .\GrasshopperFilePreview.Diagnostics.exe --status
+.\GrasshopperFilePreview.Diagnostics.exe --payload-directory
 .\GrasshopperFilePreview.Diagnostics.exe --read "example.gh"
 .\GrasshopperFilePreview.Diagnostics.exe --extract "example.ghx" "bitmap.png"
 .\GrasshopperFilePreview.Diagnostics.exe --probe "example.gh"

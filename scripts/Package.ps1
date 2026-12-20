@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = (Join-Path $PSScriptRoot 'artifacts\packages'),
+    [string]$Destination = (Join-Path $PSScriptRoot '..\artifacts\packages'),
     [string]$InstallerCompiler
 )
 $ErrorActionPreference = 'Stop'
@@ -20,13 +20,14 @@ if (-not $InstallerCompiler) {
 if (-not $InstallerCompiler -or -not (Test-Path -LiteralPath $InstallerCompiler)) {
     throw 'Inno Setup 6.7 or newer is required to package the installer. Supply -InstallerCompiler with the path to ISCC.exe.'
 }
-$buildDirectory = Join-Path $PSScriptRoot 'artifacts\bin'
+$root = Split-Path -Parent $PSScriptRoot
+$buildDirectory = Join-Path $root 'artifacts\bin'
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $buildDirectory 'GrasshopperFilePreview.dll')).ProductVersion
 $payloadDirectory = & (Join-Path $buildDirectory 'GrasshopperFilePreview.Diagnostics.exe') --payload-directory
 if ($LASTEXITCODE -ne 0 -or $payloadDirectory -notmatch ('^' + [regex]::Escape($version) + '-[0-9A-F]{16}$')) {
-    throw 'Could not verify the build. Run Build.ps1 before packaging.'
+    throw 'Could not verify the build. Run scripts\Build.ps1 before packaging.'
 }
-& $InstallerCompiler /Qp "/DBuildDirectory=$buildDirectory" "/DOutputDirectory=$Destination" "/DAppVersion=$version" "/DPayloadDirectory=$payloadDirectory" (Join-Path $PSScriptRoot 'installer\Bundle.iss')
+& $InstallerCompiler /Qp "/DBuildDirectory=$buildDirectory" "/DOutputDirectory=$Destination" "/DAppVersion=$version" "/DPayloadDirectory=$payloadDirectory" (Join-Path $root 'installer\Bundle.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 $installer = Join-Path $Destination 'GrasshopperThumbnails-Setup.exe'
 $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()

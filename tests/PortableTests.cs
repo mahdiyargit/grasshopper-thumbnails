@@ -9,7 +9,7 @@ using System.Threading;
 using GrasshopperFilePreview;
 using Microsoft.Win32;
 
-static class PortableTests
+static partial class PortableTests
 {
     static int passed;
     static void Check(bool condition, string message)
@@ -79,12 +79,13 @@ static class PortableTests
             Reader(args[0]);
             ZipReader(args[0]);
             passed += ThumbnailTests.Run(args[0]);
-            passed += PreviewTests.Run(args[0]);
+            Previews(args[0]);
             passed += StreamTests.Run();
             passed += SetupTests.Run();
+            OverlayPlanning();
             RegistryRollback();
             RegistrationPaths();
-            OverlayPlanning();
+            RegisteredAssociations();
             GhzFileIcon();
             Console.WriteLine("PASS: " + passed + " portable cases");
             return 0;
@@ -522,6 +523,10 @@ static class PortableTests
         Check(planned.Count == 4 && planned["Grasshopper.GH"] == "blue" && planned["grasshopper.ghx"] == "purple" &&
             planned["Grasshopper.GHZ"] == "teal" && planned[".ghz"] == "teal", "Wrong extension badge plan.");
         Pass("distinct GH/GHX/GHZ icons, including unassociated extensions; shared and general associations omitted");
+    }
+
+    static void RegisteredAssociations()
+    {
         string path = @"Software\GrasshopperFilePreview.Tests\" + Guid.NewGuid().ToString("N");
         try
         {

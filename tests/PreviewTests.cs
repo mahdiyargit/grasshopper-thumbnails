@@ -5,18 +5,8 @@ using System.IO.Compression;
 using System.Threading;
 using GrasshopperFilePreview;
 
-static class PreviewTests
+static partial class PortableTests
 {
-    static int passed;
-    static void Check(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
-    }
-    static void Pass(string message)
-    {
-        passed++;
-        Console.WriteLine("PASS " + message);
-    }
     static byte[] Entry(ZipArchive archive, string name)
     {
         using (var input = archive.GetEntry(name).Open())
@@ -43,14 +33,7 @@ static class PreviewTests
             return output.ToArray();
         }
     }
-    static void Equal(Bitmap expected, Bitmap actual)
-    {
-        Check(actual != null && expected.Size == actual.Size, "Saved image dimensions differ.");
-        for (int y = 0; y < expected.Height; y++)
-            for (int x = 0; x < expected.Width; x++)
-                Check(expected.GetPixel(x, y) == actual.GetPixel(x, y), "Saved image pixels differ.");
-    }
-    public static int Run(string fixtures)
+    static void Previews(string fixtures)
     {
         byte[] canvas, viewport;
         using (var stream = File.OpenRead(Path.Combine(fixtures, "Two bitmaps.ghz")))
@@ -111,7 +94,6 @@ static class PreviewTests
         Pass("JPEG truncated headers, invalid segments and excessive dimensions rejected");
         Layouts();
         Themes();
-        return passed;
     }
     static byte[] Frame(int width, int height)
     {

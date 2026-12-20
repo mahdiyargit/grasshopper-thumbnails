@@ -51,10 +51,7 @@ static class ThumbnailTests
                             using (var file = File.OpenRead(Path.Combine(fixtureFolder, "Embedded bitmap" + extension)))
                             using (var expected = BitmapReader.Read(file))
                             using (var actual = Image.FromHbitmap(bitmap))
-                                for (int y = 0; y < expected.Height; y++)
-                                    for (int x = 0; x < expected.Width; x++)
-                                        if ((expected.GetPixel(x, y).ToArgb() & 0xffffff) != (actual.GetPixel(x, y).ToArgb() & 0xffffff))
-                                            throw new Exception("Native thumbnail pixel differs at " + x + "," + y + ": expected=" + expected.GetPixel(x, y).ToArgb().ToString("X8") + " actual=" + actual.GetPixel(x, y).ToArgb().ToString("X8"));
+                                EqualPixels(expected, actual, 0);
                     }
                     finally { DeleteObject(bitmap); }
                     Console.WriteLine("PASS native thumbnail " + extension + " size " + size);
@@ -110,29 +107,14 @@ static class ThumbnailTests
                 expected.Save(png, System.Drawing.Imaging.ImageFormat.Png);
                 File.WriteAllText(file, "<Archive><chunks><chunk name='Thumbnail'><item name='Thumbnail'><bitmap>" +
                     Convert.ToBase64String(png.ToArray()) + "</bitmap></item></chunk></chunks></Archive>");
-                IStream stream;
-                SHCreateStreamOnFileEx(file, 0x20, 0, false, null, out stream);
-                IntPtr bitmap = IntPtr.Zero;
-                try
+                using (var actual = ReadThumbnail(file, 256))
                 {
-                    var handler = new ThumbnailHandler();
-                    handler.Initialize(stream, 0);
-                    uint alpha;
-                    Marshal.ThrowExceptionForHR(handler.GetThumbnail(256, out bitmap, out alpha));
-                    using (var actual = Image.FromHbitmap(bitmap))
-                    {
-                        if (actual.Size != expected.Size)
-                            throw new Exception("DPI changed the thumbnail pixel dimensions.");
-                        for (int y = 0; y < expected.Height; y++)
-                            for (int x = 0; x < expected.Width; x++)
-                                if (actual.GetPixel(x, y).ToArgb() != expected.GetPixel(x, y).ToArgb())
-                                    throw new Exception("Thumbnail shrank, clipped, or changed pixels at " + dpi + " DPI: " + x + "," + y);
-                    }
-                }
-                finally
-                {
-                    if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
-                    Marshal.ReleaseComObject(stream);
+                    if (actual.Size != expected.Size)
+                        throw new Exception("DPI changed the thumbnail pixel dimensions.");
+                    for (int y = 0; y < expected.Height; y++)
+                        for (int x = 0; x < expected.Width; x++)
+                            if (actual.GetPixel(x, y).ToArgb() != expected.GetPixel(x, y).ToArgb())
+                                throw new Exception("Thumbnail shrank, clipped, or changed pixels at " + dpi + " DPI: " + x + "," + y);
                 }
             }
         }
