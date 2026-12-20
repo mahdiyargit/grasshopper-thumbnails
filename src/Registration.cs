@@ -30,11 +30,18 @@ namespace GrasshopperFilePreview
         private const string OverlayBackups = Settings + @"\OverlayBackups";
         private const string GhzIconKey = Classes + @".ghz\DefaultIcon";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + StorageId;
-        private static readonly string[] Extensions = { ".gh", ".ghx", ".ghz" };
+        private static readonly Dictionary<string, string> Icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+            { ".gh", "Grasshopper.ico" },
+            { ".ghx", "GrasshopperXml.ico" },
+            { ".ghz", "Grasshopper2.ico" }
+        };
+        private static readonly string[] Categories = { Preview, Thumbnail };
+        private const string Library = "GrasshopperFilePreview.dll";
+        private const string Setup = "GrasshopperFilePreview.Setup.exe";
         private static readonly string[] Payload = {
-            "GrasshopperFilePreview.dll", "GrasshopperFilePreview.Setup.exe", "GrasshopperFilePreview.Diagnostics.exe",
-            "Grasshopper.ico", "GrasshopperXml.ico", "Grasshopper2.ico", "LICENSE", "THIRD_PARTY_NOTICES.md",
-            "GrasshopperFilePreview.Setup.exe.config", "GrasshopperFilePreview.Diagnostics.exe.config"
+            Library, Setup, "GrasshopperFilePreview.Diagnostics.exe",
+            Icons[".gh"], Icons[".ghx"], Icons[".ghz"], "LICENSE", "THIRD_PARTY_NOTICES.md",
+            Setup + ".config", "GrasshopperFilePreview.Diagnostics.exe.config"
         };
         internal static string GetInstallFolder(bool allUsers)
         {
@@ -86,14 +93,14 @@ namespace GrasshopperFilePreview
 
         internal static bool IsInstalled(RegistryKey root)
         {
-            foreach (string extension in Extensions)
+            foreach (string extension in Icons.Keys)
                 if (!Same(Read(root, Mapping(extension, Preview), ""), Id) || !Same(Read(root, Mapping(extension, Thumbnail), ""), ThumbnailId))
                     return false;
             string folder = Read(root, Settings, "InstallDirectory") as string;
             if (String.IsNullOrEmpty(folder))
                 return false;
             AssemblyName assembly;
-            try { assembly = AssemblyName.GetAssemblyName(Path.Combine(folder, Payload[0])); }
+            try { assembly = AssemblyName.GetAssemblyName(Path.Combine(folder, Library)); }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
             catch (BadImageFormatException) { return false; }
@@ -152,7 +159,7 @@ namespace GrasshopperFilePreview
                     PruneEmptyRegistration(Registry.CurrentUser);
                 // Stage before registration. The Windows installer records these same files for removal.
                 string folder = StagePayload(AppDomain.CurrentDomain.BaseDirectory, allUsers);
-                string dll = Path.Combine(folder, Payload[0]);
+                string dll = Path.Combine(folder, Library);
                 var assembly = AssemblyName.GetAssemblyName(dll);
                 try
                 {
@@ -172,7 +179,7 @@ namespace GrasshopperFilePreview
                         journal.Set(HandlerList, Id, Title);
                         journal.RemoveValue(HandlerList, LegacyId);
                         journal.ClearOwnedTree(Classes + @"CLSID\" + LegacyId);
-                        foreach (string extension in Extensions)
+                        foreach (string extension in Icons.Keys)
                         {
                             journal.Set(Mapping(extension, Preview), "", Id);
                             journal.Set(Mapping(extension, Thumbnail), "", ThumbnailId);
@@ -188,7 +195,7 @@ namespace GrasshopperFilePreview
                             journal.Set(UninstallKey, "DisplayName", Title);
                             journal.Set(UninstallKey, "DisplayVersion", ProductInfo.Version);
                             journal.Set(UninstallKey, "InstallLocation", folder);
-                            journal.Set(UninstallKey, "UninstallString", "\"" + Path.Combine(folder, Payload[1]) + "\" --uninstall");
+                            journal.Set(UninstallKey, "UninstallString", "\"" + Path.Combine(folder, Setup) + "\" --uninstall");
                             journal.Set(UninstallKey, "NoModify", 1, RegistryValueKind.DWord);
                             journal.Set(UninstallKey, "NoRepair", 1, RegistryValueKind.DWord);
                         }
@@ -215,19 +222,28 @@ namespace GrasshopperFilePreview
             Refresh();
         }
 
-        internal static string StagePayload(string source, bool allUsers = false)
+        internal static Dictionary<string, string> PayloadHashes(string source)
         {
             foreach (string filename in Payload)
                 if (!File.Exists(Path.Combine(source, filename)))
                     throw new FileNotFoundException("The installation files are incomplete. Run the Windows installer again.", filename);
-            var fileHashes = Payload.ToDictionary(name => name, name => FileHash(Path.Combine(source, name)));
-            string signature;
+            return Payload.ToDictionary(name => name, name => FileHash(Path.Combine(source, name)));
+        }
+
+        internal static string PayloadDirectory(Dictionary<string, string> fileHashes)
+        {
             using (var hash = SHA256.Create())
             {
                 string hashes = String.Join("\n", Payload.Select(name => fileHashes[name]));
-                signature = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(hashes))).Replace("-", "").Substring(0, 16);
+                var digest = hash.ComputeHash(Encoding.UTF8.GetBytes(hashes));
+                return ProductInfo.Version + "-" + BitConverter.ToString(digest, 0, 8).Replace("-", "");
             }
-            string target = Path.Combine(GetInstallFolder(allUsers), "versions", ProductInfo.Version + "-" + signature);
+        }
+
+        internal static string StagePayload(string source, bool allUsers = false)
+        {
+            var fileHashes = PayloadHashes(source);
+            string target = Path.Combine(GetInstallFolder(allUsers), "versions", PayloadDirectory(fileHashes));
             Directory.CreateDirectory(target);
             foreach (string filename in Payload)
                 CopyVerifiedFile(Path.Combine(source, filename), Path.Combine(target, filename), fileHashes[filename]);
@@ -283,7 +299,7 @@ namespace GrasshopperFilePreview
             journal.Set(server, "CodeBase", assembly.CodeBase);
         }
 
-        internal static IEnumerable<string> RegisteredProgIds(RegistryKey association, bool includeAlternates)
+        internal static HashSet<string> RegisteredProgIds(RegistryKey association, bool includeAlternates)
         {
             var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (association == null)
@@ -303,32 +319,42 @@ namespace GrasshopperFilePreview
             return values;
         }
 
+        private static RegistryKey OpenAssociation(string path, bool allUsers)
+        {
+            // Machine-wide installs must ignore the administrator's personal associations.
+            return allUsers ? Registry.LocalMachine.OpenSubKey(Classes + path) : Registry.ClassesRoot.OpenSubKey(path);
+        }
+
         private static IEnumerable<string> ProgIds(string extension, bool allUsers, bool includeAlternates = false)
         {
-            var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            using (var key = allUsers ? Registry.LocalMachine.OpenSubKey(Classes + extension) : Registry.ClassesRoot.OpenSubKey(extension))
-                values.UnionWith(RegisteredProgIds(key, includeAlternates));
+            HashSet<string> values;
+            using (var key = OpenAssociation(extension, allUsers))
+                values = RegisteredProgIds(key, includeAlternates);
+            if (allUsers)
+                return values;
             var output = new StringBuilder(4096);
             uint length = (uint)output.Capacity;
-            // A machine installation must not apply one administrator's personal associations to everyone.
-            if (!allUsers && AssocQueryString(0, 20, extension, null, output, ref length) == 0 && output.Length != 0)
+            if (AssocQueryString(0, 20, extension, null, output, ref length) == 0 && output.Length != 0)
                 values.Add(output.ToString());
             return values;
         }
+
         private static void CheckConflicts(bool allUsers)
         {
-            foreach (string extension in Extensions)
+            foreach (string extension in Icons.Keys)
                 foreach (string type in new[] { extension, @"SystemFileAssociations\" + extension }.Concat(ProgIds(extension, allUsers)))
-                    foreach (var handler in new[] { new[] { Preview, Id }, new[] { Thumbnail, ThumbnailId } })
-                        using (var key = allUsers
-                            ? Registry.LocalMachine.OpenSubKey(Classes + type + @"\shellex\" + handler[0])
-                            : Registry.ClassesRoot.OpenSubKey(type + @"\shellex\" + handler[0]))
+                    foreach (string category in Categories)
+                        using (var key = OpenAssociation(type + @"\shellex\" + category, allUsers))
                         {
                             string previous = key == null ? null : key.GetValue("") as string;
-                            bool legacyPreview = handler[0] == Preview && Same(previous, LegacyId);
-                            if (!String.IsNullOrEmpty(previous) && !Same(previous, handler[1]) && !legacyPreview)
+                            if (!String.IsNullOrEmpty(previous) && !OwnsHandler(category, previous))
                                 throw new InvalidOperationException("Another handler is registered for " + extension + " at " + type + ". Remove it before installing this application.");
                         }
+        }
+
+        private static bool OwnsHandler(string category, object value)
+        {
+            return category == Preview ? Same(value, Id) || Same(value, LegacyId) : Same(value, ThumbnailId);
         }
 
         internal static Dictionary<string, string> PlanOverlays(IEnumerable<KeyValuePair<string, string>> candidates)
@@ -339,7 +365,7 @@ namespace GrasshopperFilePreview
             {
                 // A general editor's ProgID may also serve unrelated extensions. Do not brand it.
                 if (candidate.Key.Contains("\\") ||
-                    (!Extensions.Contains(candidate.Key, StringComparer.OrdinalIgnoreCase) &&
+                    (!Icons.ContainsKey(candidate.Key) &&
                      candidate.Key.IndexOf("grasshopper", StringComparison.OrdinalIgnoreCase) < 0))
                     continue;
                 string existing;
@@ -355,27 +381,18 @@ namespace GrasshopperFilePreview
         }
         private static string IconReference(string folder, string extension)
         {
-            string name;
-            switch (extension)
-            {
-                case ".gh": name = "Grasshopper.ico"; break;
-                case ".ghx": name = "GrasshopperXml.ico"; break;
-                case ".ghz": name = "Grasshopper2.ico"; break;
-                default: throw new ArgumentOutOfRangeException("extension");
-            }
-            return Path.Combine(folder, name) + ",0";
+            return Path.Combine(folder, Icons[extension]) + ",0";
         }
 
         private static void InstallOverlays(RegistryKey root, RegistryJournal journal, string folder, bool allUsers)
         {
             var candidates = new List<KeyValuePair<string, string>>();
-            foreach (string extension in Extensions)
+            foreach (string extension in Icons.Keys)
             {
                 string icon = IconReference(folder, extension);
                 // An extension may have no opening application (for example GH2).
                 // Its thumbnail badge must not require creating an open association.
-                candidates.Add(new KeyValuePair<string, string>(extension, icon));
-                foreach (string type in ProgIds(extension, allUsers, true))
+                foreach (string type in new[] { extension }.Concat(ProgIds(extension, allUsers, true)))
                     candidates.Add(new KeyValuePair<string, string>(type, icon));
             }
             var planned = PlanOverlays(candidates);
@@ -450,13 +467,13 @@ namespace GrasshopperFilePreview
                 {
                     RestoreOverlays(root, journal);
                     RemoveGhzIcon(root, journal);
-                    foreach (string extension in Extensions)
-                    {
-                        if (Same(Read(root, Mapping(extension, Preview), ""), Id) || Same(Read(root, Mapping(extension, Preview), ""), LegacyId))
-                            journal.RemoveValue(Mapping(extension, Preview), "");
-                        if (Same(Read(root, Mapping(extension, Thumbnail), ""), ThumbnailId))
-                            journal.RemoveValue(Mapping(extension, Thumbnail), "");
-                    }
+                    foreach (string extension in Icons.Keys)
+                        foreach (string category in Categories)
+                        {
+                            string path = Mapping(extension, category);
+                            if (OwnsHandler(category, Read(root, path, "")))
+                                journal.RemoveValue(path, "");
+                        }
                     journal.RemoveValue(HandlerList, Id);
                     journal.RemoveValue(HandlerList, LegacyId);
                     journal.ClearOwnedTree(Classes + @"CLSID\" + Id);
@@ -479,9 +496,9 @@ namespace GrasshopperFilePreview
             foreach (string id in new[] { Id, LegacyId, ThumbnailId })
                 PruneEmptyTree(root, Classes + @"CLSID\" + id);
             PruneEmptyTree(root, Classes + @"AppID\" + AppId);
-            foreach (string extension in Extensions)
+            foreach (string extension in Icons.Keys)
             {
-                foreach (string category in new[] { Preview, Thumbnail })
+                foreach (string category in Categories)
                     PruneEmptyKey(root, Mapping(extension, category));
                 // Remove parents only if our mappings were their last children.
                 // Other applications can use empty keys as association metadata.

@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
@@ -107,12 +106,7 @@ namespace GrasshopperFilePreview
                     return;
                 cancel.CancelAfter(ProductInfo.ReadTimeoutMilliseconds);
                 var token = cancel.Token;
-                pending = Task.Run(delegate
-                {
-                    using (var source = new ComInput(stream, token))
-                    using (var buffered = new BufferedStream(source, 65536))
-                        return BitmapReader.ReadPreview(buffered, token);
-                }, token);
+                pending = Task.Run(() => ComInput.ReadPreview(stream, token), token);
                 using (var surface = new PreviewSurface())
                 using (var context = new ApplicationContext())
                 using (var timer = new System.Windows.Forms.Timer { Interval = 40 })

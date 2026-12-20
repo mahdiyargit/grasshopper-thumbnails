@@ -11,6 +11,14 @@ namespace GrasshopperFilePreview
         readonly IStream source;
         readonly CancellationToken token;
         IntPtr result;
+
+        internal static PreviewImages ReadPreview(IStream stream, CancellationToken token)
+        {
+            using (var input = new ComInput(stream, token))
+            using (var buffered = new BufferedStream(input, 65536))
+                return BitmapReader.ReadPreview(buffered, token);
+        }
+
         public ComInput(IStream source, CancellationToken token)
         {
             if (source == null)

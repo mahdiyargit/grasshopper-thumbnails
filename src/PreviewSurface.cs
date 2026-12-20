@@ -1,7 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace GrasshopperFilePreview
@@ -33,6 +31,7 @@ namespace GrasshopperFilePreview
         public PreviewSurface()
         {
             DoubleBuffered = true;
+            ResizeRedraw = true;
             BackColor = Color.White;
             ForeColor = Color.FromArgb(75, 75, 75);
             Font = SystemFonts.MessageBoxFont;
@@ -52,9 +51,9 @@ namespace GrasshopperFilePreview
             }
             Rectangle first, second;
             GetImageBounds(out first, out second);
-            DrawPicture(e.Graphics, images.Primary, first);
+            PreviewImages.Draw(e.Graphics, images.Primary, first);
             if (!second.IsEmpty)
-                DrawPicture(e.Graphics, images.Canvas, second);
+                PreviewImages.Draw(e.Graphics, images.Canvas, second);
         }
         void GetImageBounds(out Rectangle first, out Rectangle second)
         {
@@ -88,23 +87,6 @@ namespace GrasshopperFilePreview
             int w = Math.Max(1, (int)(picture.Width * scale));
             int h = Math.Max(1, (int)(picture.Height * scale));
             return new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
-        }
-        static void DrawPicture(Graphics graphics, Bitmap picture, Rectangle bounds)
-        {
-            if (bounds.Width < 1 || bounds.Height < 1)
-                return;
-            graphics.InterpolationMode = bounds.Size == picture.Size ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            using (var attributes = new ImageAttributes())
-            {
-                attributes.SetWrapMode(WrapMode.TileFlipXY);
-                graphics.DrawImage(picture, bounds, 0, 0, picture.Width, picture.Height, GraphicsUnit.Pixel, attributes);
-            }
-        }
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            Invalidate();
         }
         protected override void Dispose(bool disposing)
         {

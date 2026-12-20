@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
@@ -40,9 +39,7 @@ namespace GrasshopperFilePreview
             try
             {
                 using (var cancel = new CancellationTokenSource(ProductInfo.ReadTimeoutMilliseconds))
-                using (var source = new ComInput(input, cancel.Token))
-                using (var buffered = new BufferedStream(source, 65536))
-                using (var images = BitmapReader.ReadPreview(buffered, cancel.Token))
+                using (var images = ComInput.ReadPreview(input, cancel.Token))
                 {
                     // Returning failure lets Explorer retain the ordinary file icon.
                     if (images.Primary == null)
@@ -120,13 +117,7 @@ namespace GrasshopperFilePreview
                 graphics.DrawImageUnscaled(image, bounds.X, bounds.Y);
                 return;
             }
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            using (var attributes = new ImageAttributes())
-            {
-                attributes.SetWrapMode(WrapMode.TileFlipXY);
-                graphics.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
-            }
+            PreviewImages.Draw(graphics, image, bounds);
         }
 
         [StructLayout(LayoutKind.Sequential)]

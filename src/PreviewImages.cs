@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace GrasshopperFilePreview
 {
@@ -24,6 +26,20 @@ namespace GrasshopperFilePreview
             if (ReferenceEquals(Canvas, result))
                 Canvas = null;
             return result;
+        }
+
+        internal static void Draw(Graphics graphics, Bitmap image, Rectangle bounds)
+        {
+            if (bounds.Width < 1 || bounds.Height < 1)
+                return;
+            graphics.InterpolationMode = bounds.Size == image.Size
+                ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var attributes = new ImageAttributes())
+            {
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                graphics.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
+            }
         }
 
         public void Dispose()

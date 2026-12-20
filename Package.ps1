@@ -20,27 +20,12 @@ if (-not $InstallerCompiler) {
 if (-not $InstallerCompiler -or -not (Test-Path -LiteralPath $InstallerCompiler)) {
     throw 'Inno Setup 6.7 or newer is required to package the installer. Supply -InstallerCompiler with the path to ISCC.exe.'
 }
-$binaryNames = @('GrasshopperFilePreview.dll', 'GrasshopperFilePreview.Setup.exe',
-    'GrasshopperFilePreview.Diagnostics.exe', 'Grasshopper.ico', 'GrasshopperXml.ico', 'Grasshopper2.ico', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-    'GrasshopperFilePreview.Setup.exe.config', 'GrasshopperFilePreview.Diagnostics.exe.config', 'README.md')
-$binaryFiles = @($binaryNames | ForEach-Object { Join-Path $PSScriptRoot "artifacts\bin\$_" })
-foreach ($file in $binaryFiles) {
-    if (-not (Test-Path -LiteralPath $file)) { throw "Required release file is missing: $file" }
-}
 $buildDirectory = Join-Path $PSScriptRoot 'artifacts\bin'
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $buildDirectory 'GrasshopperFilePreview.dll')).ProductVersion
-# Match Registration.StagePayload's ordered hashes; the installer test verifies this contract.
-$hasher = [Security.Cryptography.SHA256]::Create()
-try {
-    $hashInput = ($binaryFiles | Where-Object { [IO.Path]::GetFileName($_) -ne 'README.md' } | ForEach-Object {
-        $stream = [IO.File]::OpenRead($_)
-        try { [Convert]::ToBase64String($hasher.ComputeHash($stream)) }
-        finally { $stream.Dispose() }
-    }) -join "`n"
-    $signature = [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($hashInput))).Replace('-', '').Substring(0,16)
+$payloadDirectory = & (Join-Path $buildDirectory 'GrasshopperFilePreview.Diagnostics.exe') --payload-directory
+if ($LASTEXITCODE -ne 0 -or $payloadDirectory -notmatch ('^' + [regex]::Escape($version) + '-[0-9A-F]{16}$')) {
+    throw 'Could not verify the build. Run Build.ps1 before packaging.'
 }
-finally { $hasher.Dispose() }
-$payloadDirectory = $version + '-' + $signature
 & $InstallerCompiler /Qp "/DBuildDirectory=$buildDirectory" "/DOutputDirectory=$Destination" "/DAppVersion=$version" "/DPayloadDirectory=$payloadDirectory" (Join-Path $PSScriptRoot 'installer\Bundle.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 $installer = Join-Path $Destination 'GrasshopperThumbnails-Setup.exe'

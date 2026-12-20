@@ -37,6 +37,12 @@ static class Diagnostics
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--payload-directory")
+            {
+                var hashes = Registration.PayloadHashes(AppDomain.CurrentDomain.BaseDirectory);
+                Console.WriteLine(Registration.PayloadDirectory(hashes));
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--install")
             {
                 Registration.Install();
