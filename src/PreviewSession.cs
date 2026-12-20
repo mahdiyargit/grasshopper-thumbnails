@@ -88,16 +88,19 @@ namespace GrasshopperFilePreview
         }
         void Run()
         {
-            Task<Bitmap> pending = null;
+            Task<PreviewImages> pending = null;
             try
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, true);
                 IntPtr owner;
+                Color initialBackground, initialForeground;
                 lock (gate)
                 {
                     if (stopped)
                         return;
                     owner = parent;
+                    initialBackground = background;
+                    initialForeground = foreground;
                     uiThread = GetCurrentThreadId();
                 }
                 if (!IsWindow(owner))
@@ -108,12 +111,14 @@ namespace GrasshopperFilePreview
                 {
                     using (var source = new ComInput(stream, token))
                     using (var buffered = new BufferedStream(source, 65536))
-                        return BitmapReader.Read(buffered, token);
+                        return BitmapReader.ReadPreview(buffered, token);
                 }, token);
                 using (var surface = new PreviewSurface())
                 using (var context = new ApplicationContext())
                 using (var timer = new System.Windows.Forms.Timer { Interval = 40 })
                 {
+                    var theme = new PreviewTheme();
+                    theme.Apply(surface, initialBackground, initialForeground);
                     // Create on our own STA, then attach the existing HWND to the host.
                     // prevhost's COM apartment does not guarantee a WinForms message loop.
                     var hwnd = surface.Handle;
@@ -154,8 +159,7 @@ namespace GrasshopperFilePreview
                             owner = nextParent;
                         }
                         surface.SetBounds(bounds.Left, bounds.Top, Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top));
-                        surface.BackColor = back;
-                        surface.ForeColor = fore;
+                        theme.Apply(surface, back, fore);
                         if (shouldFocus)
                             surface.Focus();
                         if (pending == null || !pending.IsCompleted)
@@ -164,7 +168,7 @@ namespace GrasshopperFilePreview
                         pending = null;
                         try
                         {
-                            surface.Picture = done.GetAwaiter().GetResult();
+                            surface.Images = done.GetAwaiter().GetResult();
                             surface.Caption = "This file has no embedded bitmap preview.\nSave a thumbnail in Grasshopper to display it here.";
                         }
                         catch (OperationCanceledException) { surface.Caption = "The embedded bitmap took too long to read."; }
@@ -191,7 +195,7 @@ namespace GrasshopperFilePreview
                     pending.ContinueWith(Discard, TaskScheduler.Default);
             }
         }
-        static void Discard(Task<Bitmap> done)
+        static void Discard(Task<PreviewImages> done)
         {
             if (done.Status == TaskStatus.RanToCompletion && done.Result != null)
                 done.Result.Dispose();

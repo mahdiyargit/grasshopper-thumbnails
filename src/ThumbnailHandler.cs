@@ -39,39 +39,19 @@ namespace GrasshopperFilePreview
                 return unchecked((int)0x8000FFFF); // E_UNEXPECTED
             try
             {
-                using (var cancel = new CancellationTokenSource())
+                using (var cancel = new CancellationTokenSource(ProductInfo.ReadTimeoutMilliseconds))
+                using (var source = new ComInput(input, cancel.Token))
+                using (var buffered = new BufferedStream(source, 65536))
+                using (var images = BitmapReader.ReadPreview(buffered, cancel.Token))
                 {
-                    cancel.CancelAfter(ProductInfo.ReadTimeoutMilliseconds);
-                    using (var source = new ComInput(input, cancel.Token))
-                    using (var buffered = new BufferedStream(source, 65536))
-                    using (var image = BitmapReader.Read(buffered, cancel.Token))
-                    {
-                        // Returning failure lets Explorer retain the ordinary file icon.
-                        if (image == null)
-                            return unchecked((int)0x80004005);
-                        double scale = Math.Min(1.0, (double)size / Math.Max(image.Width, image.Height));
-                        int width = Math.Max(1, (int)Math.Round(image.Width * scale));
-                        int height = Math.Max(1, (int)Math.Round(image.Height * scale));
-                        using (var resized = new Bitmap(width, height, PixelFormat.Format32bppPArgb))
-                        {
-                            using (var graphics = Graphics.FromImage(resized))
-                            using (var attributes = new ImageAttributes())
-                            {
-                                graphics.CompositingMode = CompositingMode.SourceCopy;
-                                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                                attributes.SetWrapMode(WrapMode.TileFlipXY);
-                                if (width == image.Width && height == image.Height)
-                                    graphics.DrawImageUnscaled(image, 0, 0);
-                                else
-                                    graphics.DrawImage(image, new Rectangle(0, 0, width, height), 0, 0,
-                                    image.Width, image.Height, GraphicsUnit.Pixel, attributes);
-                            }
-                            bitmap = ToDib(resized);
-                        }
-                        alphaType = 2; // WTSAT_ARGB, premultiplied BGRA pixels
-                        return 0;
-                    }
+                    // Returning failure lets Explorer retain the ordinary file icon.
+                    if (images.Primary == null)
+                        return unchecked((int)0x80004005);
+                    bitmap = images.HasBoth && size >= 3
+                        ? StackedThumbnail(images.Viewport, images.Canvas, size)
+                        : SingleThumbnail(images.Primary, size);
+                    alphaType = 2; // WTSAT_ARGB, premultiplied BGRA pixels
+                    return 0;
                 }
             }
             catch (Exception e)
@@ -82,6 +62,70 @@ namespace GrasshopperFilePreview
                     bitmap = IntPtr.Zero;
                 }
                 return e is OperationCanceledException ? unchecked((int)0x800705B4) : Marshal.GetHRForException(e);
+            }
+        }
+
+        static IntPtr SingleThumbnail(Bitmap image, uint size)
+        {
+            double scale = Math.Min(1.0, (double)size / Math.Max(image.Width, image.Height));
+            int width = Math.Max(1, (int)Math.Round(image.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(image.Height * scale));
+            // Copy native-size pixels directly; saved DPI must not shrink or clip them.
+            if (width == image.Width && height == image.Height)
+                return ToDib(image);
+            using (var resized = new Bitmap(width, height, PixelFormat.Format32bppPArgb))
+            {
+                using (var graphics = Graphics.FromImage(resized))
+                    DrawImage(graphics, image, new Rectangle(0, 0, width, height));
+                return ToDib(resized);
+            }
+        }
+
+        static IntPtr StackedThumbnail(Bitmap viewport, Bitmap canvas, uint size)
+        {
+            // Render at thumbnail resolution instead of allocating a full-size collage.
+            // The limit also bounds memory for unusual aspect ratios or Shell requests.
+            int limit = (int)Math.Min(size, 1024u);
+            int gap = limit >= 32 ? 2 : 1;
+            int available = limit - gap;
+            double scale = Math.Min(1.0, Math.Min(
+                (double)limit / Math.Max(viewport.Width, canvas.Width),
+                (double)available / (viewport.Height + canvas.Height)));
+            // Reserve at least one row for each image, even at extreme aspect ratios.
+            int topHeight = Math.Min(available - 1, Math.Max(1, (int)(viewport.Height * scale)));
+            int bottomHeight = Math.Min(available - topHeight, Math.Max(1, (int)(canvas.Height * scale)));
+            var top = new Rectangle(0, 0, Math.Max(1, (int)(viewport.Width * scale)), topHeight);
+            var bottom = new Rectangle(0, top.Bottom + gap, Math.Max(1, (int)(canvas.Width * scale)), bottomHeight);
+            int width = Math.Max(top.Width, bottom.Width);
+            top.X = (width - top.Width) / 2;
+            bottom.X = (width - bottom.Width) / 2;
+            using (var combined = new Bitmap(width, bottom.Bottom, PixelFormat.Format32bppPArgb))
+            {
+                using (var graphics = Graphics.FromImage(combined))
+                {
+                    DrawImage(graphics, viewport, top);
+                    DrawImage(graphics, canvas, bottom);
+                }
+                return ToDib(combined);
+            }
+        }
+
+        static void DrawImage(Graphics graphics, Bitmap image, Rectangle bounds)
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            if (bounds.Size == image.Size)
+            {
+                // An exact pixel copy requires matching DPI as well as dimensions.
+                image.SetResolution(graphics.DpiX, graphics.DpiY);
+                graphics.DrawImageUnscaled(image, bounds.X, bounds.Y);
+                return;
+            }
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var attributes = new ImageAttributes())
+            {
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                graphics.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
             }
         }
 

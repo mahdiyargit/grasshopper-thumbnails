@@ -21,7 +21,7 @@ if (-not $InstallerCompiler -or -not (Test-Path -LiteralPath $InstallerCompiler)
     throw 'Inno Setup 6.7 or newer is required to package the installer. Supply -InstallerCompiler with the path to ISCC.exe.'
 }
 $binaryNames = @('GrasshopperFilePreview.dll', 'GrasshopperFilePreview.Setup.exe',
-    'GrasshopperFilePreview.Diagnostics.exe', 'Grasshopper.ico', 'GrasshopperXml.ico', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+    'GrasshopperFilePreview.Diagnostics.exe', 'Grasshopper.ico', 'GrasshopperXml.ico', 'Grasshopper2.ico', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'GrasshopperFilePreview.Setup.exe.config', 'GrasshopperFilePreview.Diagnostics.exe.config', 'README.md')
 $binaryFiles = @($binaryNames | ForEach-Object { Join-Path $PSScriptRoot "artifacts\bin\$_" })
 foreach ($file in $binaryFiles) {

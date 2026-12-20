@@ -6,6 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'PreviewFixture.ps1')
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $buildDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\artifacts\bin'))
 $scratch = Join-Path $PSScriptRoot ('..\artifacts\installer-tests\' + [Guid]::NewGuid().ToString('N') + ' ' + [char]0x03A9)
@@ -53,7 +54,7 @@ function Read-RegistrationState {
         ($classes + 'CLSID\{9A67F1FF-DC27-4647-8BBD-81789C9BB7FC}'),
         ($classes + 'CLSID\{40E6D89F-3412-4FB6-9D32-1A56D4C4869B}'),
         ($classes + 'AppID\{2960CA73-5264-4BD0-953C-A84C57147A9A}'))
-    foreach ($extension in @('.gh', '.ghx')) { $roots += $classes + $extension + '\shellex' }
+    foreach ($extension in @('.gh', '.ghx', '.ghz')) { $roots += $classes + $extension }
     $backups = Join-Path $settings 'OverlayBackups'
     if (Test-Path -LiteralPath $backups) {
         foreach ($key in Get-ChildItem -LiteralPath $backups) { $roots += $classes + $key.PSChildName }
@@ -131,7 +132,7 @@ if (-not (Test-Path -LiteralPath $entry.UninstallString.Trim('"'))) { throw 'Sta
 if (-not (Test-Path -LiteralPath (Join-Path $installed 'README.md'))) { throw 'Installer and worker payload directories differ.' }
 foreach ($name in @('GrasshopperFilePreview.dll', 'GrasshopperFilePreview.Setup.exe',
     'GrasshopperFilePreview.Setup.exe.config', 'GrasshopperFilePreview.Diagnostics.exe',
-    'GrasshopperFilePreview.Diagnostics.exe.config', 'Grasshopper.ico', 'GrasshopperXml.ico',
+    'GrasshopperFilePreview.Diagnostics.exe.config', 'Grasshopper.ico', 'GrasshopperXml.ico', 'Grasshopper2.ico',
     'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     if ((Get-FileHash -LiteralPath (Join-Path $installed $name)).Hash -ne
         (Get-FileHash -LiteralPath (Join-Path $buildDirectory $name)).Hash) {
@@ -198,9 +199,9 @@ else {
         finally { $process.Dispose() }
     }
 
-    foreach ($extension in @('gh', 'ghx')) {
+    foreach ($extension in @('gh', 'ghx', 'ghz')) {
         $baseline = Join-Path $scratch ('Fresh bitmap.' + $extension)
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fixtures\Embedded bitmap.$extension") -Destination $baseline
+        Copy-Item -LiteralPath (Get-PreviewFixture $extension) -Destination $baseline
         if ((Run-Diagnostics '--thumbnail' $baseline "baseline-$extension") -ne 0) {
             $details = Get-Content -LiteralPath (Join-Path $scratch "baseline-$extension.err.log") -Raw
             throw "Fresh Shell thumbnail failed before cache regression: $details"
@@ -210,7 +211,7 @@ else {
             throw "Registered preview lifecycle failed: $details"
         }
     }
-    'PASS fresh Shell thumbnails and registered preview lifecycle for both formats'
+    'PASS fresh Shell thumbnails and registered preview lifecycle for all three formats'
 
     $reinstalled = $false
     try {
@@ -219,19 +220,19 @@ else {
         if (Test-Path -LiteralPath (Join-Path $installed 'GrasshopperFilePreview.Diagnostics.exe')) { throw 'Uninstaller left diagnostics behind.' }
         'PASS standard uninstaller removes its installed runtime files'
         $cachedFiles = @()
-        foreach ($extension in @('gh', 'ghx')) {
+        foreach ($extension in @('gh', 'ghx', 'ghz')) {
             foreach ($blocked in @($false, $true)) {
                 $folder = Join-Path $scratch ("Cached $extension $blocked " + [char]0x03A9)
                 $null = New-Item -ItemType Directory -Path $folder
                 $file = Join-Path $folder ('Saved bitmap.' + $extension)
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fixtures\Embedded bitmap.$extension") -Destination $file
+                Copy-Item -LiteralPath (Get-PreviewFixture $extension) -Destination $file
                 if ($blocked) { Set-Content -LiteralPath $file -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" -Encoding Ascii }
                 $marker = if ($blocked) { Get-Content -LiteralPath $file -Stream Zone.Identifier -Raw } else { $null }
                 $cachedFiles += [pscustomobject]@{ Path=$file; Hash=(Get-FileHash -LiteralPath $file).Hash; Modified=(Get-Item -LiteralPath $file).LastWriteTimeUtc; Marker=$marker }
                 if ((Run-Diagnostics '--thumbnail' $file "before-$extension-$blocked") -eq 0) { throw 'Expected a failed thumbnail while uninstalled.' }
             }
         }
-        'PASS reproduced cached thumbnail failures in four folders for both formats'
+        'PASS reproduced cached thumbnail failures in six folders for all three formats'
         if ((Run-Bundle (Join-Path $scratch 'reinstall.log')) -ne 0) { throw 'Reinstallation failed.' }
         $reinstalled = $true
         $index = 0
@@ -258,7 +259,7 @@ else {
 if ($RemoveAfter) {
     if ((Run-Uninstaller 'final-removal.log') -ne 0) { throw 'Installed uninstaller failed.' }
     if (Test-Path -LiteralPath $uninstall) { throw 'Installed apps entry remained after removal.' }
-    foreach ($extension in @('.gh', '.ghx')) {
+    foreach ($extension in @('.gh', '.ghx', '.ghz')) {
         foreach ($category in @('{8895B1C6-B41F-4C1C-A562-0D564250836F}', '{E357FCCD-A995-4576-B01F-234630154E96}')) {
             $path = $registryRoot + 'Software\Classes\' + $extension + '\shellex\' + $category
             if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).GetValue('')) { throw 'Handler mapping remained after removal.' }

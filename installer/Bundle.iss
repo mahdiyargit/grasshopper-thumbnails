@@ -37,7 +37,7 @@ PrivilegesRequiredOverrideCurrentUser=Only for &me
 PrivilegesRequiredOverrideCurrentUserRecommended=Only for &me (recommended)
 PrivilegesRequiredOverrideAllUsers=&All users
 PrivilegesRequiredOverrideAllUsersRecommended=&All users (recommended)
-WelcomeLabel2=This will install thumbnails and previews for Grasshopper .gh and .ghx files in Windows Explorer.%n%nRhino is not required. Setup will use the installation scope you selected.
+WelcomeLabel2=This will install thumbnails and previews for Grasshopper .gh, .ghx, and .ghz files in Windows Explorer.%n%nRhino is not required. Setup will use the installation scope you selected.
 FinishedLabelNoIcons=Grasshopper Thumbnails & Preview has been installed.%n%nReopen any Explorer folders that were already open. Use Large icons for thumbnails and Alt+P for the preview pane.
 
 [Files]
@@ -49,6 +49,7 @@ Source: "{#BuildDirectory}\GrasshopperFilePreview.Diagnostics.exe"; Flags: dontc
 Source: "{#BuildDirectory}\GrasshopperFilePreview.Diagnostics.exe.config"; Flags: dontcopy
 Source: "{#BuildDirectory}\Grasshopper.ico"; Flags: dontcopy
 Source: "{#BuildDirectory}\GrasshopperXml.ico"; Flags: dontcopy
+Source: "{#BuildDirectory}\Grasshopper2.ico"; Flags: dontcopy
 Source: "{#BuildDirectory}\LICENSE"; Flags: dontcopy
 Source: "{#BuildDirectory}\THIRD_PARTY_NOTICES.md"; Flags: dontcopy
 Source: "{#BuildDirectory}\README.md"; DestDir: "{app}\versions\{#PayloadDirectory}"; Flags: uninsrestartdelete
@@ -62,6 +63,7 @@ Type: files; Name: "{app}\versions\{#PayloadDirectory}\GrasshopperFilePreview.Di
 Type: files; Name: "{app}\versions\{#PayloadDirectory}\GrasshopperFilePreview.Diagnostics.exe.config"
 Type: files; Name: "{app}\versions\{#PayloadDirectory}\Grasshopper.ico"
 Type: files; Name: "{app}\versions\{#PayloadDirectory}\GrasshopperXml.ico"
+Type: files; Name: "{app}\versions\{#PayloadDirectory}\Grasshopper2.ico"
 Type: files; Name: "{app}\versions\{#PayloadDirectory}\LICENSE"
 Type: files; Name: "{app}\versions\{#PayloadDirectory}\THIRD_PARTY_NOTICES.md"
 Type: dirifempty; Name: "{app}\versions\{#PayloadDirectory}"
@@ -138,7 +140,7 @@ end;
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  Result := 'Install thumbnails and previews for .gh and .ghx files.' + NewLine + NewLine +
+  Result := 'Install thumbnails and previews for .gh, .ghx, and .ghz files.' + NewLine + NewLine +
     'Installation scope: ' + ScopeLabel + NewLine +
     'Location: ' + ExpandConstant('{app}') + NewLine + NewLine +
     'Setup refreshes Windows'' thumbnail cache for your account.' + NewLine +
@@ -198,6 +200,7 @@ begin
   ExtractTemporaryFile('GrasshopperFilePreview.Diagnostics.exe.config');
   ExtractTemporaryFile('Grasshopper.ico');
   ExtractTemporaryFile('GrasshopperXml.ico');
+  ExtractTemporaryFile('Grasshopper2.ico');
   ExtractTemporaryFile('LICENSE');
   ExtractTemporaryFile('THIRD_PARTY_NOTICES.md');
   WizardForm.PreparingLabel.Caption := 'Enabling Explorer thumbnails and previews...';

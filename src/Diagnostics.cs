@@ -142,9 +142,23 @@ static class Diagnostics
                         handler.SetWindow(parent, ref rect);
                         handler.DoPreview();
                         handler.DoPreview(); // Repeated requests must not start a second reader/window.
-                        WaitFor(() => GetWindow(parent, 5) != IntPtr.Zero, "No preview child window appeared.");
-                        IntPtr hwnd;
-                        ((IOleWindow)instance).GetWindow(out hwnd);
+                        // SetParent makes the child visible to enumeration before
+                        // the preview's STA publishes its ready window handle.
+                        IntPtr hwnd = IntPtr.Zero;
+                        WaitFor(() =>
+                        {
+                            try
+                            {
+                                ((IOleWindow)instance).GetWindow(out hwnd);
+                                return hwnd != IntPtr.Zero;
+                            }
+                            catch (COMException error)
+                            {
+                                if (error.HResult != unchecked((int)0x80004005))
+                                    throw;
+                                return false;
+                            }
+                        }, "The preview did not publish a ready window.");
                         if (GetParent(hwnd) != parent || GetWindow(hwnd, 2) != IntPtr.Zero)
                             throw new InvalidOperationException("Expected exactly one correctly parented preview window.");
                         rect.Right = 350;

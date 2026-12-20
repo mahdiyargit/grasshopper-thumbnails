@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using GrasshopperFilePreview;
@@ -23,7 +24,7 @@ static class ThumbnailTests
     public static int Run(string fixtureFolder)
     {
         int passed = 0;
-        foreach (string extension in new[] { ".gh", ".ghx" })
+        foreach (string extension in new[] { ".gh", ".ghx", ".ghz" })
         {
             IStream stream;
             SHCreateStreamOnFileEx(Path.Combine(fixtureFolder, "Embedded bitmap" + extension), 0x20, 0, false, null, out stream);
@@ -83,7 +84,153 @@ static class ThumbnailTests
         }
         CheckAlpha();
         Console.WriteLine("PASS native premultiplied alpha and top-down orientation");
-        return passed + 1;
+        string twoImages = Path.Combine(fixtureFolder, "Two bitmaps.ghz");
+        passed += CheckStacked(twoImages);
+        passed += CheckFallback(twoImages);
+        foreach (float dpi in new float[] { 72, 144 })
+        {
+            CheckDpi(dpi);
+            Console.WriteLine("PASS native thumbnail fills its pixel bounds at " + dpi + " DPI");
+        }
+        return passed + 3;
+    }
+
+    static void CheckDpi(float dpi)
+    {
+        string file = Path.Combine(Path.GetTempPath(), "GrasshopperFilePreview-" + Guid.NewGuid().ToString("N") + ".ghx");
+        try
+        {
+            using (var expected = new Bitmap(225, 150))
+            using (var png = new MemoryStream())
+            {
+                expected.SetResolution(dpi, dpi);
+                for (int y = 0; y < expected.Height; y++)
+                    for (int x = 0; x < expected.Width; x++)
+                        expected.SetPixel(x, y, Color.FromArgb(x, y, (x + y) % 256));
+                expected.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                File.WriteAllText(file, "<Archive><chunks><chunk name='Thumbnail'><item name='Thumbnail'><bitmap>" +
+                    Convert.ToBase64String(png.ToArray()) + "</bitmap></item></chunk></chunks></Archive>");
+                IStream stream;
+                SHCreateStreamOnFileEx(file, 0x20, 0, false, null, out stream);
+                IntPtr bitmap = IntPtr.Zero;
+                try
+                {
+                    var handler = new ThumbnailHandler();
+                    handler.Initialize(stream, 0);
+                    uint alpha;
+                    Marshal.ThrowExceptionForHR(handler.GetThumbnail(256, out bitmap, out alpha));
+                    using (var actual = Image.FromHbitmap(bitmap))
+                    {
+                        if (actual.Size != expected.Size)
+                            throw new Exception("DPI changed the thumbnail pixel dimensions.");
+                        for (int y = 0; y < expected.Height; y++)
+                            for (int x = 0; x < expected.Width; x++)
+                                if (actual.GetPixel(x, y).ToArgb() != expected.GetPixel(x, y).ToArgb())
+                                    throw new Exception("Thumbnail shrank, clipped, or changed pixels at " + dpi + " DPI: " + x + "," + y);
+                    }
+                }
+                finally
+                {
+                    if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                    Marshal.ReleaseComObject(stream);
+                }
+            }
+        }
+        finally { File.Delete(file); }
+    }
+
+    static Bitmap ReadThumbnail(string path, uint size)
+    {
+        IStream stream;
+        SHCreateStreamOnFileEx(path, 0x20, 0, false, null, out stream);
+        IntPtr bitmap = IntPtr.Zero;
+        try
+        {
+            var handler = new ThumbnailHandler();
+            handler.Initialize(stream, 0);
+            uint alpha;
+            Marshal.ThrowExceptionForHR(handler.GetThumbnail(size, out bitmap, out alpha));
+            return Image.FromHbitmap(bitmap);
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+            Marshal.ReleaseComObject(stream);
+        }
+    }
+
+    static int CheckStacked(string path)
+    {
+        int passed = 0;
+        using (var file = File.OpenRead(path))
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Read))
+        using (var jpg = zip.GetEntry("viewport.jpg").Open())
+        using (var png = zip.GetEntry("canvas.png").Open())
+        using (var viewport = new Bitmap(jpg))
+        using (var canvas = new Bitmap(png))
+            foreach (uint size in new uint[] { 3, 16, 96, 256, 1024, uint.MaxValue })
+            {
+                using (var actual = ReadThumbnail(path, size))
+                {
+                    if (actual.Width > size || actual.Height > size || actual.Height <= actual.Width || actual.Height > 1024)
+                        throw new Exception("Stacked thumbnail must fit within the requested size and contain both landscape images vertically.");
+                    if (size >= 1024)
+                    {
+                        if (actual.Width != viewport.Width || actual.Height != viewport.Height + 2 + canvas.Height)
+                            throw new Exception("Stacked thumbnail dimensions differ.");
+                        EqualPixels(viewport, actual, 0);
+                        EqualPixels(canvas, actual, viewport.Height + 2);
+                    }
+                }
+                Console.WriteLine("PASS GHZ thumbnail stacks viewport above canvas at size " + size);
+                passed++;
+            }
+        return passed;
+    }
+
+    static void EqualPixels(Bitmap expected, Bitmap actual, int offsetY)
+    {
+        for (int y = 0; y < expected.Height; y++)
+            for (int x = 0; x < expected.Width; x++)
+                if ((expected.GetPixel(x, y).ToArgb() & 0xffffff) != (actual.GetPixel(x, y + offsetY).ToArgb() & 0xffffff))
+                    throw new Exception("Saved image pixels differ at " + x + "," + y);
+    }
+
+    static int CheckFallback(string fixture)
+    {
+        int passed = 0;
+        string temporary = Path.Combine(Path.GetTempPath(), "GrasshopperFilePreview-" + Guid.NewGuid().ToString("N") + ".ghz");
+        try
+        {
+            using (var file = File.OpenRead(fixture))
+            using (var source = new ZipArchive(file, ZipArchiveMode.Read))
+                foreach (string valid in new[] { "canvas.png", "viewport.jpg" })
+                    foreach (bool damaged in new[] { false, true })
+                    {
+                        using (var output = File.Create(temporary))
+                        using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
+                        {
+                            using (var input = source.GetEntry(valid).Open())
+                            using (var entry = zip.CreateEntry(valid).Open())
+                                input.CopyTo(entry);
+                            if (damaged)
+                                using (var entry = zip.CreateEntry(valid == "canvas.png" ? "viewport.jpg" : "canvas.png").Open())
+                                    entry.WriteByte(1);
+                        }
+                        using (var input = source.GetEntry(valid).Open())
+                        using (var expected = new Bitmap(input))
+                        using (var actual = ReadThumbnail(temporary, 1024))
+                        {
+                            if (actual.Size != expected.Size)
+                                throw new Exception("The remaining image must fill the thumbnail without an empty slot.");
+                            EqualPixels(expected, actual, 0);
+                        }
+                        Console.WriteLine("PASS GHZ thumbnail uses " + valid + " when the other image is " + (damaged ? "damaged" : "missing"));
+                        passed++;
+                    }
+        }
+        finally { File.Delete(temporary); }
+        return passed;
     }
 
     static void CheckAlpha()

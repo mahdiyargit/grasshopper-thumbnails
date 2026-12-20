@@ -1,9 +1,9 @@
 # Tests and diagnostics
 
 `Build.ps1` and `Test.ps1` require Windows x64 and .NET Framework 4.8. The suite
-covers image decoding, malformed data, limits, cancellation, native thumbnails,
+covers image decoding, joined preview layouts, very thin images, light/dark and high-contrast colors, stacked GHZ thumbnails, malformed data, limits, cancellation, native thumbnails (including DPI-independent sizing),
 COM streams, file staging, registry rollback, association preservation, paths,
-and GH/GHX badge selection. Registry tests use isolated temporary keys.
+GH/GHX/GHZ badge selection, and GHZ fallback icon ownership across installation scopes. Registry tests use isolated temporary keys.
 
 ## Integration checks
 
@@ -13,7 +13,7 @@ Run from the repository root after building and packaging:
 # Installs/reinstalls for the current account. Use a non-elevated desktop session.
 .\tests\Test-Installer.ps1
 
-# Requires installed handlers; tests both formats with download zones 3 and 4.
+# Requires installed handlers; tests all three formats with download zones 3 and 4.
 .\tests\Test-BlockedFiles.ps1
 
 # Elevated disposable account/CI only: tests Program Files installation and removal.
@@ -36,7 +36,7 @@ this failure without retries. Also check the Explorer preview pane directly:
 COM activation alone does not exercise Explorer's downloaded-file permission gate.
 
 Before releasing, check the account selector, install/update, uninstall and its
-cancellation, previews while resizing or switching files, both badges, and files
+cancellation, previews while resizing or switching files, all three badges, and files
 without embedded images. Close the setup wizard before automated installer tests.
 
 ## Diagnostics
@@ -56,7 +56,9 @@ Use non-confidential files when reporting issues.
 
 ## Fixtures
 
-`fixtures/` contains synthetic GH1 archives written with GH_IO. The original
+`fixtures/` contains synthetic GH1 archives written with GH_IO and GH2 ZIP
+containers with root `canvas.png` and optional `viewport.jpg` entries.
+`Two bitmaps.ghz` includes a generated progressive JPEG viewport. The original
 300 x 200 generated bitmap is `Expected.png`. Archives include chunks before and
 after `Thumbnail`; missing-image fixtures omit it. No tutorial definitions,
 third-party geometry, Rhino libraries, or user files are included. Generated

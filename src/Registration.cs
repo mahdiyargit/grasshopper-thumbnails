@@ -28,11 +28,12 @@ namespace GrasshopperFilePreview
         private const string StorageId = "GrasshopperBitmapPreview";
         private const string Settings = @"Software\" + StorageId;
         private const string OverlayBackups = Settings + @"\OverlayBackups";
+        private const string GhzIconKey = Classes + @".ghz\DefaultIcon";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + StorageId;
-        private static readonly string[] Extensions = { ".gh", ".ghx" };
+        private static readonly string[] Extensions = { ".gh", ".ghx", ".ghz" };
         private static readonly string[] Payload = {
             "GrasshopperFilePreview.dll", "GrasshopperFilePreview.Setup.exe", "GrasshopperFilePreview.Diagnostics.exe",
-            "Grasshopper.ico", "GrasshopperXml.ico", "LICENSE", "THIRD_PARTY_NOTICES.md",
+            "Grasshopper.ico", "GrasshopperXml.ico", "Grasshopper2.ico", "LICENSE", "THIRD_PARTY_NOTICES.md",
             "GrasshopperFilePreview.Setup.exe.config", "GrasshopperFilePreview.Diagnostics.exe.config"
         };
         internal static string GetInstallFolder(bool allUsers)
@@ -177,6 +178,7 @@ namespace GrasshopperFilePreview
                             journal.Set(Mapping(extension, Thumbnail), "", ThumbnailId);
                         }
                         InstallOverlays(root, journal, folder, allUsers);
+                        InstallGhzIcon(root, journal, folder, allUsers ? null : Registry.LocalMachine);
                         journal.Set(Settings, "InstallDirectory", folder);
                         journal.Set(Settings, "Version", ProductInfo.Version);
                         if (managedByInstaller)
@@ -281,15 +283,31 @@ namespace GrasshopperFilePreview
             journal.Set(server, "CodeBase", assembly.CodeBase);
         }
 
-        private static IEnumerable<string> ProgIds(string extension, bool allUsers)
+        internal static IEnumerable<string> RegisteredProgIds(RegistryKey association, bool includeAlternates)
+        {
+            var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (association == null)
+                return values;
+            string value = association.GetValue("") as string;
+            if (!String.IsNullOrEmpty(value))
+                values.Add(value);
+            // Rhino registers its version-specific Grasshopper class here. The
+            // machine's default alone need not be the class Explorer actually uses.
+            if (!includeAlternates)
+                return values;
+            using (var alternatives = association.OpenSubKey("OpenWithProgids"))
+            {
+                if (alternatives != null)
+                    values.UnionWith(alternatives.GetValueNames().Where(name => name.Length > 0));
+            }
+            return values;
+        }
+
+        private static IEnumerable<string> ProgIds(string extension, bool allUsers, bool includeAlternates = false)
         {
             var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var key = allUsers ? Registry.LocalMachine.OpenSubKey(Classes + extension) : Registry.ClassesRoot.OpenSubKey(extension))
-            {
-                string value = key == null ? null : key.GetValue("") as string;
-                if (!String.IsNullOrEmpty(value))
-                    values.Add(value);
-            }
+                values.UnionWith(RegisteredProgIds(key, includeAlternates));
             var output = new StringBuilder(4096);
             uint length = (uint)output.Capacity;
             // A machine installation must not apply one administrator's personal associations to everyone.
@@ -320,7 +338,9 @@ namespace GrasshopperFilePreview
             foreach (var candidate in candidates)
             {
                 // A general editor's ProgID may also serve unrelated extensions. Do not brand it.
-                if (candidate.Key.IndexOf("grasshopper", StringComparison.OrdinalIgnoreCase) < 0)
+                if (candidate.Key.Contains("\\") ||
+                    (!Extensions.Contains(candidate.Key, StringComparer.OrdinalIgnoreCase) &&
+                     candidate.Key.IndexOf("grasshopper", StringComparison.OrdinalIgnoreCase) < 0))
                     continue;
                 string existing;
                 if (planned.TryGetValue(candidate.Key, out existing) && existing != candidate.Value)
@@ -333,12 +353,31 @@ namespace GrasshopperFilePreview
                 planned.Remove(key);
             return planned;
         }
+        private static string IconReference(string folder, string extension)
+        {
+            string name;
+            switch (extension)
+            {
+                case ".gh": name = "Grasshopper.ico"; break;
+                case ".ghx": name = "GrasshopperXml.ico"; break;
+                case ".ghz": name = "Grasshopper2.ico"; break;
+                default: throw new ArgumentOutOfRangeException("extension");
+            }
+            return Path.Combine(folder, name) + ",0";
+        }
+
         private static void InstallOverlays(RegistryKey root, RegistryJournal journal, string folder, bool allUsers)
         {
             var candidates = new List<KeyValuePair<string, string>>();
             foreach (string extension in Extensions)
-                foreach (string type in ProgIds(extension, allUsers))
-                    candidates.Add(new KeyValuePair<string, string>(type, Path.Combine(folder, extension == ".ghx" ? "GrasshopperXml.ico" : "Grasshopper.ico") + ",0"));
+            {
+                string icon = IconReference(folder, extension);
+                // An extension may have no opening application (for example GH2).
+                // Its thumbnail badge must not require creating an open association.
+                candidates.Add(new KeyValuePair<string, string>(extension, icon));
+                foreach (string type in ProgIds(extension, allUsers, true))
+                    candidates.Add(new KeyValuePair<string, string>(type, icon));
+            }
             var planned = PlanOverlays(candidates);
             RestoreOverlays(root, journal);
             foreach (var target in planned)
@@ -376,6 +415,31 @@ namespace GrasshopperFilePreview
             }
         }
 
+        internal static void InstallGhzIcon(RegistryKey root, RegistryJournal journal, string folder, RegistryKey inheritedRoot = null)
+        {
+            // Supply the normal file icon when GH2 has not registered one. Keep
+            // existing icons and opening applications, and update only our own value.
+            object current = Read(root, GhzIconKey, "");
+            if (current != null && !Same(current, Read(root, Settings, "GhzFileIcon")))
+                return;
+            // A machine icon may have appeared since our previous per-user install.
+            if (inheritedRoot != null && Read(inheritedRoot, GhzIconKey, "") != null)
+            {
+                RemoveGhzIcon(root, journal);
+                return;
+            }
+            string icon = IconReference(folder, ".ghz");
+            journal.Set(GhzIconKey, "", icon);
+            journal.Set(Settings, "GhzFileIcon", icon);
+        }
+
+        internal static void RemoveGhzIcon(RegistryKey root, RegistryJournal journal)
+        {
+            if (Same(Read(root, GhzIconKey, ""), Read(root, Settings, "GhzFileIcon")))
+                journal.RemoveValue(GhzIconKey, "");
+            journal.RemoveValue(Settings, "GhzFileIcon");
+        }
+
         public static void Uninstall(bool allUsers = false)
         {
             RequireAdministrator(allUsers);
@@ -385,6 +449,7 @@ namespace GrasshopperFilePreview
                 RegistryJournal.Execute(root, journal =>
                 {
                     RestoreOverlays(root, journal);
+                    RemoveGhzIcon(root, journal);
                     foreach (string extension in Extensions)
                     {
                         if (Same(Read(root, Mapping(extension, Preview), ""), Id) || Same(Read(root, Mapping(extension, Preview), ""), LegacyId))
@@ -410,6 +475,7 @@ namespace GrasshopperFilePreview
 
         internal static void PruneEmptyRegistration(RegistryKey root)
         {
+            PruneEmptyKey(root, GhzIconKey);
             foreach (string id in new[] { Id, LegacyId, ThumbnailId })
                 PruneEmptyTree(root, Classes + @"CLSID\" + id);
             PruneEmptyTree(root, Classes + @"AppID\" + AppId);

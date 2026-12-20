@@ -1,13 +1,14 @@
 param([string]$BuildDirectory = (Join-Path $PSScriptRoot '..\artifacts\bin'))
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'PreviewFixture.ps1')
 $diagnostics = Join-Path $BuildDirectory 'GrasshopperFilePreview.Diagnostics.exe'
 $output = Join-Path $PSScriptRoot ('..\artifacts\blocked-fixtures\' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $output -Force
 foreach ($zone in @(3, 4)) {
-    foreach ($extension in @('gh', 'ghx')) {
+    foreach ($extension in @('gh', 'ghx', 'ghz')) {
         $file = Join-Path $output "Blocked zone $zone.$extension"
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fixtures\Embedded bitmap.$extension") -Destination $file
+        Copy-Item -LiteralPath (Get-PreviewFixture $extension) -Destination $file
         Set-Content -LiteralPath $file -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=$zone" -Encoding Ascii
         $hash = (Get-FileHash -LiteralPath $file).Hash
         $marker = Get-Content -LiteralPath $file -Stream Zone.Identifier -Raw

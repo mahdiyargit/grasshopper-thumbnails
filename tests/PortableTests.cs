@@ -77,12 +77,15 @@ static class PortableTests
         try
         {
             Reader(args[0]);
+            ZipReader(args[0]);
             passed += ThumbnailTests.Run(args[0]);
+            passed += PreviewTests.Run(args[0]);
             passed += StreamTests.Run();
             passed += SetupTests.Run();
             RegistryRollback();
             RegistrationPaths();
             OverlayPlanning();
+            GhzFileIcon();
             Console.WriteLine("PASS: " + passed + " portable cases");
             return 0;
         }
@@ -93,12 +96,12 @@ static class PortableTests
         byte[] png = File.ReadAllBytes(Path.Combine(directory, "Expected.png"));
         using (var expected = new Bitmap(Path.Combine(directory, "Expected.png")))
         {
-            foreach (string extension in new[] { ".gh", ".ghx" })
+            foreach (string extension in new[] { ".gh", ".ghx", ".ghz" })
             {
                 using (var file = File.OpenRead(Path.Combine(directory, "Embedded bitmap" + extension)))
                 using (var actual = BitmapReader.Read(file))
                     Equal(expected, actual);
-                Pass("original GH_IO fixture pixels " + extension);
+                Pass("fixture pixels " + extension);
                 using (var file = File.OpenRead(Path.Combine(directory, "No bitmap" + extension)))
                 using (var actual = BitmapReader.Read(file))
                     Check(actual == null, "Missing bitmap must return null.");
@@ -181,6 +184,98 @@ static class PortableTests
                     deflate.Write(zeros, 0, zeros.Length);
             }
             Reject(compressed.ToArray(), "expanded archive size limit");
+        }
+    }
+    static byte[] Zip(string name, byte[] data, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        using (var output = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
+            {
+                archive.CreateEntry("Document.root");
+                using (var entry = archive.CreateEntry(name, level).Open())
+                    entry.Write(data, 0, data.Length);
+            }
+            return output.ToArray();
+        }
+    }
+    static byte[] ZipLength(byte[] zip, string name, int length)
+    {
+        byte[] changed = (byte[])zip.Clone();
+        for (int i = 0; i <= changed.Length - 46 - name.Length; i++)
+            if (BitConverter.ToUInt32(changed, i) == 0x02014b50 &&
+                BitConverter.ToUInt16(changed, i + 28) == name.Length &&
+                Encoding.UTF8.GetString(changed, i + 46, name.Length) == name)
+            {
+                Array.Copy(BitConverter.GetBytes(length), 0, changed, i + 24, 4);
+                return changed;
+            }
+        throw new Exception("ZIP test entry not found.");
+    }
+    static void ZipReader(string directory)
+    {
+        byte[] png = File.ReadAllBytes(Path.Combine(directory, "Expected.png"));
+        byte[] zip = Zip("canvas.png", png);
+        using (var expected = new Bitmap(Path.Combine(directory, "Expected.png")))
+            foreach (var level in new[] { CompressionLevel.Optimal, CompressionLevel.NoCompression })
+                using (var stream = new MemoryStream(Zip("canvas.png", png, level)))
+                {
+                    using (var actual = BitmapReader.Read(stream))
+                        Equal(expected, actual);
+                    Check(stream.CanRead, "ZIP reader closed the caller's stream.");
+                    Pass("GHZ pixels and borrowed stream ownership " + level);
+                }
+        foreach (string other in new[] { "../canvas.png", "images/canvas.png", "images/viewport.jpg" })
+            using (var stream = new MemoryStream(Zip(other, png)))
+            using (var actual = BitmapReader.Read(stream))
+            {
+                Check(actual == null, "Only the root canvas.png should be read.");
+                Pass("GHZ ignores " + other);
+            }
+        Reject(zip.Take(zip.Length - 22).ToArray(), "truncated ZIP directory");
+        Reject(Zip("canvas.png", new byte[] { 1, 2, 3 }), "GHZ invalid PNG");
+        Reject(Zip("canvas.png", new byte[0]), "GHZ empty canvas");
+        Reject(ZipLength(zip, "canvas.png", BitmapReader.MaxImage + 1), "GHZ oversized image length");
+        Reject(ZipLength(zip, "canvas.png", png.Length - 1), "GHZ image exceeds declared length");
+        Reject(ZipLength(zip, "canvas.png", png.Length + 1), "GHZ image shorter than declared length");
+        using (var translucent = new Bitmap(1, 1))
+        using (var output = new MemoryStream())
+        {
+            Color expected = Color.FromArgb(254, 223, 165, 181);
+            translucent.SetPixel(0, 0, expected);
+            translucent.Save(output, System.Drawing.Imaging.ImageFormat.Png);
+            foreach (byte[] data in new[] { Xml(output.ToArray()), Zip("canvas.png", output.ToArray()) })
+            {
+                Bitmap actual;
+                using (var stream = new MemoryStream(data))
+                    actual = BitmapReader.Read(stream);
+                using (actual)
+                    Check(actual.GetPixel(0, 0).ToArgb() == expected.ToArgb(), "Translucent canvas pixels were changed.");
+            }
+            Pass("translucent PNG pixels preserved after source stream closes");
+        }
+        using (var output = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
+                for (int i = 0; i < 4097; i++)
+                    archive.CreateEntry(i.ToString());
+            Reject(output.ToArray(), "GHZ ZIP entry count limit");
+        }
+        using (var output = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
+                for (int i = 0; i < 80; i++)
+                    archive.CreateEntry(new string('a', 60000) + i);
+            Reject(output.ToArray(), "GHZ ZIP metadata read limit");
+        }
+        using (var cancel = new CancellationTokenSource())
+        using (var stream = new CancellingStream(zip, cancel))
+        {
+            bool cancelled = false;
+            try { using (var actual = BitmapReader.Read(stream, cancel.Token)) { } }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled, "ZIP metadata ignored cancellation.");
+            Pass("GHZ mid-read cancellation");
         }
     }
     sealed class CancellingStream : MemoryStream
@@ -328,7 +423,7 @@ static class PortableTests
                     Registration.RegisterServer(journal, Registration.Id, assembly, "GrasshopperFilePreview.Handler");
                     Registration.RegisterServer(journal, Registration.ThumbnailId, assembly, "GrasshopperFilePreview.ThumbnailHandler");
                     journal.Set(@"Software\GrasshopperBitmapPreview", "InstallDirectory", folder);
-                    foreach (string extension in new[] { ".gh", ".ghx" })
+                    foreach (string extension in new[] { ".gh", ".ghx", ".ghz" })
                     {
                         journal.Set(@"Software\Classes\" + extension + @"\shellex\{8895B1C6-B41F-4C1C-A562-0D564250836F}", "", Registration.Id);
                         journal.Set(@"Software\Classes\" + extension + @"\shellex\{E357FCCD-A995-4576-B01F-234630154E96}", "", Registration.ThumbnailId);
@@ -348,15 +443,106 @@ static class PortableTests
         }
     }
 
+    static void GhzFileIcon()
+    {
+        string path = @"Software\GrasshopperFilePreview.Tests\" + Guid.NewGuid().ToString("N");
+        const string associationPath = @"Software\Classes\.ghz";
+        const string iconPath = associationPath + @"\DefaultIcon";
+        try
+        {
+            using (var root = Registry.CurrentUser.CreateSubKey(path))
+            {
+                using (var association = root.CreateSubKey(associationPath))
+                    association.SetValue("", "Existing.Grasshopper2");
+                RegistryJournal.Execute(root, journal => Registration.InstallGhzIcon(root, journal, @"C:\First build"));
+                using (var icon = root.OpenSubKey(iconPath))
+                using (var association = root.OpenSubKey(associationPath))
+                using (var openCommand = root.OpenSubKey(associationPath + @"\shell"))
+                    Check((string)icon.GetValue("") == @"C:\First build\Grasshopper2.ico,0" &&
+                        (string)association.GetValue("") == "Existing.Grasshopper2" && openCommand == null,
+                        "GHZ icon installation changed the opening application.");
+                Pass("GHZ normal icon is supplied without changing the opening application");
+                RegistryJournal.Execute(root, journal => Registration.InstallGhzIcon(root, journal, @"C:\Updated build"));
+                using (var icon = root.OpenSubKey(iconPath))
+                    Check((string)icon.GetValue("") == @"C:\Updated build\Grasshopper2.ico,0", "GHZ icon still points to the old build.");
+                Pass("GHZ normal icon follows installation updates");
+                RegistryJournal.Execute(root, journal => Registration.RemoveGhzIcon(root, journal));
+                Registration.PruneEmptyRegistration(root);
+                using (var icon = root.OpenSubKey(iconPath))
+                using (var association = root.OpenSubKey(associationPath))
+                    Check(icon == null && (string)association.GetValue("") == "Existing.Grasshopper2", "GHZ icon removal changed the association or left its icon key.");
+                Pass("GHZ normal icon is removed cleanly on uninstall");
+                RegistryJournal.Execute(root, journal => Registration.InstallGhzIcon(root, journal, @"C:\First build"));
+                using (var icon = root.OpenSubKey(iconPath, true))
+                    icon.SetValue("", "%USERPROFILE%\\custom.ico", RegistryValueKind.ExpandString);
+                RegistryJournal.Execute(root, journal => Registration.InstallGhzIcon(root, journal, @"C:\Updated build"));
+                RegistryJournal.Execute(root, journal => Registration.RemoveGhzIcon(root, journal));
+                RegistryJournal.Execute(root, journal => Registration.InstallGhzIcon(root, journal, @"C:\First build"));
+                using (var icon = root.OpenSubKey(iconPath))
+                    Check((string)icon.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) == "%USERPROFILE%\\custom.ico" &&
+                        icon.GetValueKind("") == RegistryValueKind.ExpandString, "Another application's GHZ icon was overwritten.");
+                Pass("GHZ custom icons survive install, update and uninstall");
+                using (var perUser = root.CreateSubKey("CurrentUser"))
+                using (var machine = root.CreateSubKey("LocalMachine"))
+                {
+                    RegistryJournal.Execute(perUser, journal => Registration.InstallGhzIcon(perUser, journal, @"C:\First build", machine));
+                    using (var icon = machine.CreateSubKey(iconPath))
+                        icon.SetValue("", "%ProgramFiles%\\custom.ico", RegistryValueKind.ExpandString);
+                    RegistryJournal.Execute(perUser, journal => Registration.InstallGhzIcon(perUser, journal, @"C:\Updated build", machine));
+                    using (var userIcon = perUser.OpenSubKey(iconPath))
+                        Check(userIcon == null || userIcon.GetValue("") == null, "Update hid a newly registered machine icon.");
+                    Registration.PruneEmptyRegistration(perUser);
+                    Pass("per-user update releases the fallback when a machine icon appears");
+                    RegistryJournal.Execute(perUser, journal => Registration.InstallGhzIcon(perUser, journal, @"C:\Per-user build", machine));
+                    RegistryJournal.Execute(perUser, journal => Registration.RemoveGhzIcon(perUser, journal));
+                    using (var userIcon = perUser.OpenSubKey(iconPath))
+                    using (var machineIcon = machine.OpenSubKey(iconPath))
+                        Check(userIcon == null &&
+                            (string)machineIcon.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) == "%ProgramFiles%\\custom.ico" &&
+                            machineIcon.GetValueKind("") == RegistryValueKind.ExpandString,
+                            "Per-user installation masked or changed an inherited machine icon.");
+                }
+                Pass("per-user GHZ fallback preserves an icon registered for all users");
+            }
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, false); }
+    }
+
     static void OverlayPlanning()
     {
         var planned = Registration.PlanOverlays(new[] {
+            new KeyValuePair<string, string>(".ghz", "teal"),
             new KeyValuePair<string, string>("Grasshopper.GH", "blue"),
             new KeyValuePair<string, string>("grasshopper.ghx", "purple"),
+            new KeyValuePair<string, string>("Grasshopper.GHZ", "teal"),
             new KeyValuePair<string, string>("Shared.Grasshopper", "blue"),
+            new KeyValuePair<string, string>(@"Applications\Grasshopper.exe", "blue"),
             new KeyValuePair<string, string>("shared.grasshopper", "purple"),
             new KeyValuePair<string, string>("GenericEditor", "purple") });
-        Check(planned.Count == 2 && planned["Grasshopper.GH"] == "blue" && planned["grasshopper.ghx"] == "purple", "Wrong extension badge plan.");
-        Pass("distinct GH/GHX icons; shared and general associations omitted");
+        Check(planned.Count == 4 && planned["Grasshopper.GH"] == "blue" && planned["grasshopper.ghx"] == "purple" &&
+            planned["Grasshopper.GHZ"] == "teal" && planned[".ghz"] == "teal", "Wrong extension badge plan.");
+        Pass("distinct GH/GHX/GHZ icons, including unassociated extensions; shared and general associations omitted");
+        string path = @"Software\GrasshopperFilePreview.Tests\" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var association = Registry.CurrentUser.CreateSubKey(path))
+            {
+                association.SetValue("", "grasshopper.document");
+                using (var alternatives = association.CreateSubKey("OpenWithProgids"))
+                {
+                    alternatives.SetValue("Rhino9.Grasshopper.Document", "");
+                    alternatives.SetValue("GenericEditor", "");
+                    alternatives.SetValue("", "");
+                }
+                var types = Registration.RegisteredProgIds(association, true);
+                var badges = Registration.PlanOverlays(types.Select(type => new KeyValuePair<string, string>(type, "GH.ico,0")));
+                Check(badges.Count == 2 && badges.ContainsKey("grasshopper.document") &&
+                    badges.ContainsKey("Rhino9.Grasshopper.Document"), "Version-specific Rhino badge is missing.");
+                Check(Registration.RegisteredProgIds(association, false).Single() == "grasshopper.document",
+                    "Inactive alternative handlers should not cause installation conflicts.");
+                Pass("all-users badge discovery includes Rhino's OpenWithProgids class without branding general editors");
+            }
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, false); }
     }
 }
