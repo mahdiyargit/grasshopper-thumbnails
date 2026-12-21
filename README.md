@@ -1,6 +1,6 @@
 # Grasshopper Thumbnails
 
-See saved Grasshopper images in Windows File Explorer. The extension reads the files directly, without running the definition or requiring Rhino.
+See saved Grasshopper 1 and 2 thumbnails and previews in Windows File Explorer. The extension reads the files directly, without running the definition or requiring Rhino.
 
 ## Install
 
@@ -14,8 +14,8 @@ Requires Windows x64 and .NET Framework 4.8 or newer. Tested on Windows 11. The 
 
 | Format | What Explorer shows | Availability |
 | --- | --- | --- |
-| Grasshopper 1 (`.gh`, `.ghx`) | Saved bitmap | v1.0 and current source |
-| Grasshopper 2 (`.ghz`) | Rhino viewport above the canvas, or whichever image is available | Current source only |
+| Grasshopper 1 (`.gh`, `.ghx`) | Saved bitmap | v1.0 and later |
+| Grasshopper 2 (`.ghz`) | Rhino viewport above the canvas, or whichever image is available | v1.1 and later |
 
 The preview follows the Windows app theme. Files without a saved image keep their icon. For GHZ files the installer supplies a Grasshopper 2 icon when none is registered.
 
